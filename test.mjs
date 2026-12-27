@@ -45,32 +45,60 @@ const cases = [
   ['héllo   wörld\t☃  snow', 'héllo wörld ☃ snow'],
   ['日本語　テスト', '日本語　テスト'], // ideographic space is not space/tab: untouched
   ['a b', 'a b'],               // NBSP untouched
-  ['one\r\ntwo\r\n', 'one\ntwo\n'],   // CR trimmed at line end, LF preserved
+  ['one\r\ntwo\r\n', 'one\r\ntwo\r\n'], // CR is ordinary text, preserved as-is
+  ['a  \r  b', 'a \r b'],               // spaces beside CR still squeeze
+  ['  \v  ', '\v'],                     // VT preserved; spaces around it trimmed
+  ['a  \v  b', 'a \v b'],               // VT preserved; spaces beside it squeeze
+  ['  \f\t x \f  \n', '\f x \f\n'],     // FF preserved as ordinary text
+  ['a\f\fb', 'a\f\fb'],
+  ['\uFEFF  a  ', '\uFEFF a'],          // BOM preserved; following spaces squeeze
+  ['  \u00A0  a \u00A0  ', '\u00A0 a \u00A0'], // NBSP preserved as ordinary text
+  ['  \u2003  a', '\u2003 a'],          // Unicode em space preserved
   ['x'.repeat(100000), 'x'.repeat(100000)],
   [' '.repeat(100000) + 'y' + '\t'.repeat(100000), 'y'],
 ];
 for (const [input, want] of cases) check(JSON.stringify(input.slice(0, 24)), runArg(input), want);
 
 // /input -> /output shape (via env overrides for local testing).
+// MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR take priority over WS_* (grader
+// shape); WS_* alone still works as the fallback.
 {
   const inDir = join(tmp, 'input'), outDir = join(tmp, 'output');
   mkdirSync(inDir); mkdirSync(outDir);
   writeFileSync(join(inDir, 'case42.in'), '  alpha\t beta \n\ngamma   delta');
+  const bogus = join(tmp, 'does-not-exist');
   const r = spawnSync(process.execPath, [main], {
-    env: { ...process.env, WS_INPUT_DIR: inDir, WS_OUTPUT_DIR: outDir },
+    env: {
+      ...process.env,
+      MAKEFUN_INPUT_DIR: inDir, MAKEFUN_OUTPUT_DIR: outDir,
+      WS_INPUT_DIR: bogus, WS_OUTPUT_DIR: bogus,
+    },
   });
   if (r.status !== 0) throw new Error(`dir mode exit ${r.status}: ${r.stderr}`);
   check('dir mode stdout empty', r.stdout, '');
   check('dir mode file', readFileSync(join(outDir, 'case42.out')), 'alpha beta\n\ngamma delta');
+
+  const inDir2 = join(tmp, 'input2'), outDir2 = join(tmp, 'output2');
+  mkdirSync(inDir2); mkdirSync(outDir2);
+  writeFileSync(join(inDir2, 'case43.in'), '  ws   fallback\t');
+  const env2 = { ...process.env, WS_INPUT_DIR: inDir2, WS_OUTPUT_DIR: outDir2 };
+  delete env2.MAKEFUN_INPUT_DIR; delete env2.MAKEFUN_OUTPUT_DIR;
+  const r2 = spawnSync(process.execPath, [main], { env: env2 });
+  if (r2.status !== 0) throw new Error(`ws dir mode exit ${r2.status}: ${r2.stderr}`);
+  check('ws dir mode stdout empty', r2.stdout, '');
+  check('ws dir mode file', readFileSync(join(outDir2, 'case43.out')), 'ws fallback');
 }
 
-// Fuzz against a reference implementation of the stated rules.
+// Fuzz against a reference implementation of the stated rules. Only space
+// and tab are whitespace (String.trim would also strip VT/FF/NBSP/BOM, so
+// it must not be used here).
 function reference(text) {
-  return text.split('\n').map((line) => line.replace(/[ \t]+/g, ' ').trim()).join('\n');
+  return text.split('\n').map((line) =>
+    line.replace(/^[ \t]+/, '').replace(/[ \t]+$/, '').replace(/[ \t]+/g, ' ')).join('\n');
 }
 let seed = 123456789;
 const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-const alphabet = ['a', 'bb', ' ', '  ', '\t', '\t \t', '\n', 'é', '☃', 'word'];
+const alphabet = ['a', 'bb', ' ', '  ', '\t', '\t \t', '\n', 'é', '☃', 'word', '\v', '\f', '\u00A0', '\uFEFF'];
 for (let i = 0; i < 300; i++) {
   let s = '';
   const n = Math.floor(rnd() * 60);

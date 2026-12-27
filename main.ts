@@ -1,16 +1,21 @@
 // Whitespace Squeezer — fastest Node 22 normalizer (standard library only).
 //
-// Rules: every run of spaces/tabs collapses to a single space; each line is
-// trimmed (no leading/trailing whitespace); empty lines stay empty; the line
-// structure is unchanged — newlines are neither added nor removed, and no
-// trailing newline is added that the input lacks. Output is exactly the
-// normalized bytes, exit code 0, nothing on stdout/stderr beyond the result.
+// Rules: whitespace is exactly space (0x20) and tab (0x09), and the only
+// line ending is LF (0x0a). Every run of spaces/tabs collapses to a single
+// space; each line is trimmed (no leading/trailing spaces or tabs); empty
+// lines stay empty; the line structure is unchanged — newlines are neither
+// added nor removed, and no trailing newline is added that the input lacks.
+// VT, FF, CR, NBSP, Unicode spaces, BOM and every other byte are ordinary
+// text and are preserved as-is (spaces/tabs next to them still squeeze/trim
+// as usual). Output is exactly the normalized bytes, exit code 0, nothing
+// on stdout/stderr beyond the result.
 //
 // Two invocation shapes are supported:
 //   node main.ts <file>   read the UTF-8 file, write normalized bytes to stdout
-//   node main.ts          read the unique file in /input, write the result to
-//                         /output/<id>.out  (input "<id>.in" -> "<id>.out")
-// WS_INPUT_DIR / WS_OUTPUT_DIR override the directories for local testing only.
+//   node main.ts          read the unique file in the input directory, write
+//                         the result to <output>/<id>.out ("<id>.in" -> "<id>.out")
+// Directories come from MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR first, then
+// WS_INPUT_DIR / WS_OUTPUT_DIR, then /input and /output.
 //
 // Implementation: one in-place byte pass over the input buffer. UTF-8
 // multi-byte sequences never contain bytes below 0x80, so scanning raw bytes
@@ -21,7 +26,7 @@
 import { readFileSync, readdirSync, writeFileSync, writeSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SPACE = 0x20, TAB = 0x09, LF = 0x0a, CR = 0x0d, VT = 0x0b, FF = 0x0c;
+const SPACE = 0x20, TAB = 0x09, LF = 0x0a;
 
 function normalize(buf: Buffer): Buffer {
   let w = 0;               // write cursor
@@ -29,7 +34,7 @@ function normalize(buf: Buffer): Buffer {
   let lineStart = true;     // nothing emitted yet on this line (trim leading)
   for (let r = 0; r < buf.length; r++) {
     const c = buf[r];
-    if (c === SPACE || c === TAB || c === CR || c === VT || c === FF) {
+    if (c === SPACE || c === TAB) {
       if (!lineStart) pendingSpace = true;
     } else if (c === LF) {
       pendingSpace = false;  // trim trailing whitespace before the newline
@@ -49,8 +54,8 @@ const arg = process.argv[2];
 if (arg !== undefined) {
   writeSync(1, normalize(readFileSync(arg)));
 } else {
-  const inDir = process.env.WS_INPUT_DIR ?? '/input';
-  const outDir = process.env.WS_OUTPUT_DIR ?? '/output';
+  const inDir = process.env.MAKEFUN_INPUT_DIR ?? process.env.WS_INPUT_DIR ?? '/input';
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? process.env.WS_OUTPUT_DIR ?? '/output';
   const files = readdirSync(inDir).filter((f) => !f.startsWith('.'));
   const input = files.length === 1 ? files[0] : files.find((f) => f.endsWith('.in')) ?? files[0];
   const id = input.endsWith('.in') ? input.slice(0, -3) : input;
